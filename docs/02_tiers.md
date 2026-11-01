@@ -4,8 +4,8 @@
 
 ## What a Module Line Is
 
-**rbAmp** modules come in module lines: **BASIC**, **STANDARD (STD)** and
-**PRO** (not implemented). A module line is a complete bundle of a
+**rbAmp** modules come in two module lines: **BASIC** and **STANDARD (STD)**.
+A module line is a complete bundle of a
 **hardware revision and firmware**, not a software flag. Moving between
 module lines requires a physical SKU change,
 not a firmware update.
@@ -20,13 +20,11 @@ on a BASIC module raises `RbAmpNotSupportedError`.
 ## Current State
 
 BASIC and STANDARD modules are supported by this library (STANDARD from 1.6.0).
-PRO is not implemented.
 
 | Module line | Shipping |
 |---|---|
 | **BASIC** | ✅ yes |
 | **STANDARD** (STD) | ✅ yes (supported by this library from 1.6.0) |
-| **PRO** | ❌ not implemented |
 
 ## BASIC — Entry-Level Consumption-Metering Module Line
 
@@ -149,10 +147,6 @@ Notes:
   release note says otherwise.
 
 Full signatures: [09 · API Reference](09_api_reference.md#std-module-line-160).
-
-## PRO — Not Implemented
-
-PRO is not implemented in this library. There is no PRO-specific API.
 
 ## How to Detect the Module Line at Runtime
 

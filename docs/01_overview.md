@@ -121,7 +121,7 @@ are in chapter [04 · Wiring](04_hardware.md).
 ## Module lines (quick cheat sheet)
 
 **BASIC** and **STANDARD** (STD) modules are shipping; STANDARD is supported
-by this library from 1.6.0. **PRO** is not implemented.
+by this library from 1.6.0.
 
 BASIC is one-directional (consumption-only) metering following the logic of
 a classic mechanical meter:
@@ -130,7 +130,6 @@ a classic mechanical meter:
 |---|---|---|---|
 | **BASIC** | signed (negative = export to the grid, visible in real time) | each **100 ms window** of average P is clamped to `max(P, 0)` before being added to the period accumulator | **monotonic** — consumption-only metering |
 | **STANDARD** (STD) | signed | energy is kept on the module; read it with `read_std_energy()` | on-module energy registers (see chapter 02) |
-| **PRO** | not implemented | not implemented | not implemented |
 
 For details, see chapter [02 · Module lines](02_tiers.md). At the
 package level the same `RbAmp` class is used regardless of module line; the

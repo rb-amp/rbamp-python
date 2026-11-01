@@ -361,7 +361,7 @@ total = sum(p for p in dev.power)          # sum of all channels
 
 ### Methods (fully equivalent to the property form)
 
-> **Native protocol:** [RT register reference (realtime-polling)](https://github.com/rb-amp/rbamp-docs/blob/main/realtime-polling.md#rt-register-reference) · [Bidirectional accounting (STANDARD (STD)) (period-metering)](https://github.com/rb-amp/rbamp-docs/blob/main/period-metering.md#bidirectional-accounting-standard-std)
+> **Native protocol:** [RT register reference (realtime-polling)](https://github.com/rb-amp/rbamp-docs/blob/main/realtime-polling.md#rt-register-reference) · [Bidirectional accounting (period-metering)](https://github.com/rb-amp/rbamp-docs/blob/main/period-metering.md#bidirectional-accounting)
 
 ```python
 dev.read_voltage(phase=0)         -> float
@@ -473,7 +473,7 @@ Plain classes (not `@dataclass`), all re-exported from `rbamp`.
 
 ### `dev.read_std_energy() -> RbAmpStdEnergy`
 
-> **Native protocol:** [Bidirectional accounting (STANDARD (STD)) (period-metering)](https://github.com/rb-amp/rbamp-docs/blob/main/period-metering.md#bidirectional-accounting-standard-std)
+> **Native protocol:** [Bidirectional accounting (period-metering)](https://github.com/rb-amp/rbamp-docs/blob/main/period-metering.md#bidirectional-accounting)
 
 On-device life-time energy snapshot. Requires a module that provides
 on-device energy; otherwise `RbAmpNotSupportedError`.
