@@ -755,7 +755,7 @@ Full examples — [`examples_upy/05_async_streaming.py`](https://github.com/rb-a
 
 ## Scenario 11 — STD on-device energy (CPython)
 
-**Goal:** on a STANDARD (STD) module, read the module's own life-time
+**Goal:** on a STANDARD (STD) module, read the module's own lifetime
 energy counters and report what was used in each interval. There is no
 separate example file for this scenario; the code below is complete.
 
@@ -838,7 +838,7 @@ also available directly — see "Latch banks" in
 | 8 | ~30 | CPython | dedicated | yes | no | no | rotating-log file |
 | 9 | ~50 | MicroPython only | dedicated | yes | no | yes | RTC memory + MQTT |
 | 10 | ~25 | both (asyncio/uasyncio) | dedicated | yes | no | (optional) | RAM |
-| 11 | ~20 | CPython (STD module) | dedicated | no (on-device) | no | no | module life-time counters |
+| 11 | ~20 | CPython (STD module) | dedicated | no (on-device) | no | no | module lifetime counters |
 
 ## Production deployment (CPython only)
 

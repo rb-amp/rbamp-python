@@ -246,7 +246,7 @@ where `master_dt_s` is the seconds between two successful calls to
 > [02 · Module lines](02_tiers.md)). On an STD module the same calls
 > work and the value is net energy (export subtracts); `begin()` picks the
 > source — the module's energy counters, or latch bank 0 — and the first
-> period starts at `begin()`. The module's own life-time totals are in
+> period starts at `begin()`. The module's own lifetime totals are in
 > `read_std_energy()` (Scenario 11 in [06 · Examples](06_examples.md)).
 
 A minimal periodic-accounting template (once a minute):

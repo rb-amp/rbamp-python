@@ -422,7 +422,7 @@ I²C wiring and address are used (see [04 · Hardware](04_hardware.md)).
   ("not available").
 - The period calls (`latch_period`, `read_period_*`, `stream_period`) and
   the `dev.energy` accumulator work on an STD module — see "Period
-  accounting" below. The module's own life-time totals are
+  accounting" below. The module's own lifetime totals are
   `read_std_energy()`.
 - The sensor configuration calls (`set_sensor_class`, `set_ct_model`,
   `set_ct_model_ch`, `set_ct_model_ch_force`, `read_ct_model_ch`,
@@ -489,7 +489,7 @@ Plain classes (not `@dataclass`), all re-exported from `rbamp`.
 
 > **Native protocol:** [Bidirectional accounting (period-metering)](https://github.com/rb-amp/rbamp-docs/blob/main/period-metering.md#bidirectional-accounting)
 
-On-device life-time energy snapshot. Requires a module that provides
+On-device lifetime energy snapshot. Requires a module that provides
 on-device energy; otherwise `RbAmpNotSupportedError`.
 
 `RbAmpStdEnergy` carries:
@@ -586,8 +586,8 @@ RbAmp.std_latch_wh(snap, dt_ms, ch=0xFF) -> (wh_import, wh_export)
   freshness flag, so wait at least one window (300 ms is a safe bound) after
   `std_latch()`. A bank that was never latched raises `RbAmpStaleError`. An
   empty bank that is no longer armed (the module restarted) is re-armed and
-  primer-latched, and the call raises `RbAmpStaleError`: drop that period and
-  restart your own time reference.
+  latched once to start a fresh period, and the call raises
+  `RbAmpStaleError`: drop that period and restart your own time reference.
 - **`RbAmp.std_latch_wh(snap, dt_ms, ch=0xFF)`** — converts the snapshot's
   energy to Wh over `dt_ms` of the master's clock. `ch` is a channel index,
   or `0xFF` (default) for the module total. Returns `(wh_import, wh_export)`;

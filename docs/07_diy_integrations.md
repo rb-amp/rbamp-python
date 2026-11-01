@@ -170,9 +170,11 @@ with RbAmp(i2c, 0x50) as dev:
 > because the sensor is `total_increasing`. To keep an absolute total
 > yourself, persist `dev.energy.wh(0)` and add it back on start. On BASIC
 > modules export is not counted. On an STD module the value is net energy
-> (export subtracts); the module's own totals are in `read_std_energy()`.
-> The first values appear after the
-> first 60-second period.
+> (export subtracts), so it goes down while you export: Home Assistant would
+> read a drop of a `total_increasing` sensor as a meter reset. With export on
+> an STD module, publish the net value with `state_class: total`, or publish
+> import and export from `read_std_energy()` as two `total_increasing`
+> sensors. The first values appear after the first 60-second period.
 
 ### Result in HA
 

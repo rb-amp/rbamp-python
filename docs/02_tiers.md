@@ -118,7 +118,7 @@ and address, and the same common readers.
 What the library adds on an STD module:
 
 - **On-device energy**: `dev.read_std_energy()` returns the module's own
-  life-time counters — active import / export / net and reactive energy, at
+  lifetime counters — active import / export / net and reactive energy, at
   Wh, mWh and µWh resolution, with per-channel figures.
   `RbAmp.std_energy_delta(prev, now)` gives the energy used between two
   readings and is safe across a power cut. You do not integrate power on

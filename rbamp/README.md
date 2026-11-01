@@ -88,7 +88,7 @@ with RbAmp(i2c, 0x50) as dev:
   code)` and `dev.read_ct_model_ch(channel)` — works on all channels
   of the senior SKUs (UI5, UI7).
 - **On-device energy metering** for modules that keep their own
-  life-time counters: `dev.read_std_energy()` returns active import /
+  lifetime counters: `dev.read_std_energy()` returns active import /
   export / net and reactive energy, at Wh, mWh and µWh / µvarh
   resolution, plus per-channel figures; `RbAmp.std_energy_delta(prev,
   now)` gives the energy used between two readings (power-cut-safe).
