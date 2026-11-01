@@ -169,8 +169,9 @@ with RbAmp(i2c, 0x50) as dev:
 > restarts from 0 after a script restart or reboot, and HA copes with this
 > because the sensor is `total_increasing`. To keep an absolute total
 > yourself, persist `dev.energy.wh(0)` and add it back on start. On BASIC
-> modules export is not counted. On an STD module use `read_std_energy()`
-> instead of the master-side counter. The first values appear after the
+> modules export is not counted. On an STD module the value is net energy
+> (export subtracts); the module's own totals are in `read_std_energy()`.
+> The first values appear after the
 > first 60-second period.
 
 ### Result in HA

@@ -243,9 +243,11 @@ where `master_dt_s` is the seconds between two successful calls to
 > **The Wh counter is kept in memory.** It restarts from 0 after a script
 > restart or reboot. For an absolute total, store `dev.energy.wh(0)`
 > yourself. On BASIC modules export is not counted (see
-> [02 · Module lines](02_tiers.md)). On an STD module use
-> `read_std_energy()` instead (Scenario 11 in
-> [06 · Examples](06_examples.md)).
+> [02 · Module lines](02_tiers.md)). On an STD module the same calls
+> work and the value is net energy (export subtracts); `begin()` picks the
+> source — the module's energy counters, or latch bank 0 — and the first
+> period starts at `begin()`. The module's own life-time totals are in
+> `read_std_energy()` (Scenario 11 in [06 · Examples](06_examples.md)).
 
 A minimal periodic-accounting template (once a minute):
 

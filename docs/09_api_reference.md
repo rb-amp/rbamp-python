@@ -199,6 +199,9 @@ class RbAmpPeriodSnapshot:
     latch_ms:     int    # period duration (device's view)
     master_dt_ms: int    # master wall-clock dt since the last snapshot
     valid:        bool   # True if the snapshot-ready flag was set
+    avg_p_total:  float  # STD: total average P over the period, W (0.0 on BASIC)
+    wh_net:       float  # STD: net energy over the period, Wh (0.0 on BASIC)
+    module_restarted: bool  # STD counter source: the module restarted during the period
 ```
 
 > For energy integration, use `master_dt_ms`, not `latch_ms` — `latch_ms`
@@ -417,10 +420,21 @@ I²C wiring and address are used (see [04 · Hardware](04_hardware.md)).
   micro-unit counters, voltage angles, starting current). If the module
   does not provide them the call raises `RbAmpNotSupportedError`
   ("not available").
-- The period-snapshot API (`latch_period`, `read_period_*`,
-  `stream_period`), the master-side `dev.energy` accumulator and the sensor
-  configuration calls below are for BASIC modules only — do not use them
-  on an STD module. On an STD module use `read_std_energy()` for energy.
+- The period calls (`latch_period`, `read_period_*`, `stream_period`) and
+  the `dev.energy` accumulator work on an STD module — see "Period
+  accounting" below. The module's own life-time totals are
+  `read_std_energy()`.
+- The sensor configuration calls (`set_sensor_class`, `set_ct_model`,
+  `set_ct_model_ch`, `set_ct_model_ch_force`, `read_ct_model_ch`,
+  `read_sensor_class`), `reset`, `factory_reset`, the address-change pair,
+  the identity registers (`firmware_version`, `read_variant`,
+  `read_capability`, `read_product_id`, `read_uid`, `read_label`,
+  `set_label`, `read_seq_digest`), the error / event channel
+  (`read_last_error`, `read_event_flags`, `clear_event_flags`, `has_error`,
+  `clear_error`), the fleet helpers (`read_fleet_config`, `enable_gc`,
+  `set_group_id`, `read_group_id`, `read_gc_tick`), `read_period_latch_ms`
+  and `wait_ready` are BASIC only: on an STD module they raise
+  `RbAmpNotSupportedError` before anything is sent on the bus.
 
 ```python
 dev.is_std        -> bool   # True on an STD module (set by begin())
@@ -546,10 +560,79 @@ dev.set_time(unix_epoch)    -> None   # set the module's clock
   starting-current setting; `RbAmpStdConfig.start_ua_supported` shows
   whether it does.
 
+### Latch banks
+
+An STD module that reports latch banks keeps 8 independent banks. A bank
+accumulates while its bit is set in the arm mask; a latch snapshots **and
+resets** it at the next measurement-window boundary, so a period is the
+interval between two latches of the same bank, measured by the master's
+clock. These calls need a module that reports banks and raise
+`RbAmpNotSupportedError` otherwise; a bank number outside 0..7 raises
+`RbAmpParamError`.
+
+```python
+dev.std_arm_banks(mask)                 -> None            # bit i = bank i accumulates
+dev.std_latch(bank)                     -> None            # snapshot + reset; does not wait
+dev.std_read_latch(bank)                -> RbAmpStdLatch
+RbAmp.std_latch_wh(snap, dt_ms, ch=0xFF) -> (wh_import, wh_export)
+```
+
+- **`std_arm_banks(mask)`** — sets the arm mask. The mask is not kept across
+  a module restart.
+- **`std_latch(bank)`** — latches one bank. Read it no sooner than 300 ms
+  later.
+- **`std_read_latch(bank)`** — returns the bank's snapshot. The module's
+  valid flag only says the bank has been latched at least once; it is not a
+  freshness flag, so wait at least one window (300 ms is a safe bound) after
+  `std_latch()`. A bank that was never latched raises `RbAmpStaleError`. An
+  empty bank that is no longer armed (the module restarted) is re-armed and
+  primer-latched, and the call raises `RbAmpStaleError`: drop that period and
+  restart your own time reference.
+- **`RbAmp.std_latch_wh(snap, dt_ms, ch=0xFF)`** — converts the snapshot's
+  energy to Wh over `dt_ms` of the master's clock. `ch` is a channel index,
+  or `0xFF` (default) for the module total. Returns `(wh_import, wh_export)`;
+  export is zero or negative. Raises `RbAmpStaleError` for a snapshot with
+  no samples.
+
+```python
+class RbAmpStdLatch:
+    bank:       int     # 0..7
+    valid:      bool    # the bank has been latched at least once
+    channels:   int
+    p_avg, q_avg, s_avg: float     # average P (W), Q (var), S (VA) over the period
+    max_p, max_i, max_u, min_u: float   # peak P (W), peak I (A), peak / minimum U (V)
+    e_import_mws, e_export_mws: int     # energy, mW·samples (export <= 0)
+    nsamp:      int     # samples in the period
+    win_count:  int     # measurement windows in the period (0 = not armed / nothing elapsed)
+    p_avg_ch:   list    # per-channel average P, W
+    e_import_ch_mws, e_export_ch_mws: list   # per-channel energy, mW·samples
+```
+
 ## Period accounting
 
 See [01 · Overview](01_overview.md) for the big picture and
 [05 · Quickstart](05_quickstart.md) Step 5 for a minimal template.
+
+**On an STD module** the same calls work. `begin()` picks the period
+source from what the module reports:
+
+| Module reports | Period source | Latch command |
+|---|---|---|
+| on-device energy counters | difference of two counter readings on the master's schedule | none |
+| latch banks only | latch-to-latch on bank 0 (at least 300 ms settle) | `CMD_LATCH_PERIOD` on bank 0 |
+| neither | — | the period calls raise `RbAmpNotSupportedError` |
+
+On the counter source the first period starts at `begin()`, `latch_period()`
+does nothing, `is_period_valid()` is `True` once the counters are anchored,
+`read_period_max_power()` raises `RbAmpNotSupportedError` (no peak), and
+`read_period_avg_power(ch)` exists only on a single-channel module, after one
+period has been read. A counter generation change re-anchors the period and
+raises `RbAmpStaleError`; a module restart inside a period is reported in
+`snap.module_restarted` (energy is not metered while the module restarts).
+On the latch source an empty snapshot raises `RbAmpStaleError`; if the bank
+had lost its arm (module restart) it is re-armed first. The snapshot carries
+`avg_p_total`, `wh_net` and `module_restarted`. `read_period_latch_ms()` is
+BASIC only.
 
 ### `dev.latch_period() -> None`
 

@@ -123,6 +123,14 @@ What the library adds on an STD module:
   `RbAmp.std_energy_delta(prev, now)` gives the energy used between two
   readings and is safe across a power cut. You do not integrate power on
   the master for these counters.
+- **Period metering**: `read_period_snapshot()` and the other period calls
+  work as on BASIC. `begin()` picks the source — the module's energy
+  counters (the period is the difference of two readings; no latch command
+  is sent) or, on a module with latch banks only, latch bank 0. The energy
+  is net (export subtracts).
+- **Latch banks** (modules that report them): `dev.std_arm_banks(mask)`,
+  `dev.std_latch(bank)`, `dev.std_read_latch(bank)`,
+  `RbAmp.std_latch_wh(snap, dt_ms)`.
 - **Multi-phase helpers**: `dev.read_voltage_angle(phase)`,
   `dev.read_phase_sequence()`, `dev.read_reactive(ch)` (STD only; on BASIC, reactive power is not exposed by this library),
   `dev.read_apparent(ch)`.
@@ -138,9 +146,10 @@ Notes:
   counters, voltage angles, starting current). If the module does not
   provide one, the call raises `RbAmpNotSupportedError` ("not available").
 - Use `dev.is_std` to branch in application code.
-- The BASIC period-snapshot API and the master-side `dev.energy`
-  accumulator are for BASIC modules only; on an STD module use
-  `read_std_energy()`.
+- Sensor-class and CT-model configuration, reset and address change, the
+  identity registers, the error / event channel, the fleet helpers and
+  `wait_ready()` are BASIC only; on an STD module they raise
+  `RbAmpNotSupportedError`.
 - On-device energy, angle and starting-current features are validated on
   **CPython (`smbus2`)**. The MicroPython 16-bit path is implemented but is
   **not yet hardware-validated** — prefer CPython for these features until a
@@ -190,8 +199,9 @@ Or, conversely, BASIC-specific behavior:
 > **BASIC**: the `dev.energy.wh(ch)` counter is monotonic — export to the grid
 > is not counted. For bidirectional metering, see the
 > "Master-side bidirectional metering" scenario in
-> [06_examples.md](06_examples.md), or use the on-device energy of a
-> STANDARD module (`dev.read_std_energy()`).
+> [06_examples.md](06_examples.md), or use a STANDARD module, where the
+> period energy is net and `dev.read_std_energy()` has separate import and
+> export counters.
 
 ## What's Next
 

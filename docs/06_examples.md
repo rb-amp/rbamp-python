@@ -427,7 +427,9 @@ with RbAmp(i2c, 0x50) as dev:
             export_wh  += -dwh
 ```
 
-On a STANDARD (STD) module use `read_std_energy()`; this master-side
+On a STANDARD (STD) module the period calls work unchanged and the
+energy is net (export subtracts); the module's own import and export
+counters are in `read_std_energy()` (Scenario 11). This master-side
 split is only needed on BASIC modules for separate gross-consume /
 gross-export reporting.
 
@@ -791,6 +793,34 @@ with SMBus(1) as bus, RbAmp(bus, 0x50) as dev:
 `std_energy_delta()` is safe across a power cut: a counter that comes back
 slightly lower is treated as zero increase. Per-channel figures are in
 `now.ch_import_uwh[ch]` / `ch_export_uwh[ch]` for `ch < now.channels`.
+
+### The period calls on an STD module
+
+The period calls from Scenario 2 work on an STD module as they do on
+BASIC; the energy is net (export subtracts):
+
+```python
+import time
+from smbus2 import SMBus
+from rbamp import RbAmp, RbAmpStaleError
+
+with SMBus(1) as bus, RbAmp(bus, 0x50) as dev:
+    while True:
+        time.sleep(60)
+        try:
+            snap = dev.read_period_snapshot()
+        except RbAmpStaleError:
+            continue    # nothing to report for this period; the next one covers it
+        print("avg %.1f W, net %.4f Wh, total %.4f Wh%s" % (
+            snap.avg_p_total, snap.wh_net, dev.energy.wh(0),
+            " (module restarted)" if snap.module_restarted else ""))
+```
+
+`begin()` picks the period source from what the module reports: its energy
+counters (the period is the difference of two readings; no latch command is
+sent) or, on a module with latch banks only, latch bank 0. Latch banks are
+also available directly — see "Latch banks" in
+[09 · API Reference](09_api_reference.md).
 
 ---
 

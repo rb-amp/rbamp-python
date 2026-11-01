@@ -129,7 +129,7 @@ a classic mechanical meter:
 | Module line | RT power `dev.power[ch]` | Period accumulator `snap.avg_p[ch]` | Package Wh counter |
 |---|---|---|---|
 | **BASIC** | signed (negative = export to the grid, visible in real time) | each **100 ms window** of average P is clamped to `max(P, 0)` before being added to the period accumulator | **monotonic** — consumption-only metering |
-| **STANDARD** (STD) | signed | energy is kept on the module; read it with `read_std_energy()` | on-module energy registers (see chapter 02) |
+| **STANDARD** (STD) | signed | same calls as BASIC; the source is the module's energy counters or latch bank 0, chosen at `begin()`; energy is net (export subtracts) | `dev.energy` integrates the period; the module's own totals: `read_std_energy()` (see chapter 02) |
 
 For details, see chapter [02 · Module lines](02_tiers.md). At the
 package level the same `RbAmp` class is used regardless of module line; the
