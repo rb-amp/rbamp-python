@@ -35,9 +35,13 @@ mpremote cp -r rbamp/ :rbamp/
 Mains voltage can kill. Disconnect and lock out the circuit before
 connecting the L/N terminals or fitting the clamp; have a qualified person
 do mains wiring. Clamp **one** conductor only (L). On an STD module (check
-`dev.is_std`) skip the sensor setup and period/Wh path and use
-`read_std_energy()`. The Wh counter is kept in memory and restarts from 0
-after a script restart.
+`dev.is_std`) skip the sensor setup: it is BASIC only and raises
+`RbAmpNotSupportedError`. Period metering works with the same calls as on
+BASIC; `begin()` picks the source (the module's energy counters, or latch
+bank 0). The module's own totals: `read_std_energy()`; bank calls:
+`std_arm_banks()`, `std_latch()`, `std_read_latch()`, `std_latch_wh()`.
+The Wh counter in `dev.energy` is kept in memory and restarts from 0 after
+a script restart.
 
 CPython (Raspberry Pi):
 
