@@ -63,13 +63,13 @@ try:
         functional effect and the guard is skipped (backward compatibility).
 
         ``WIRED_CT`` and ``BUILTIN_CT`` are reserved for future sensor-class
-        SKUs (STANDARD / PRO tiers) and currently behave the same as
+        SKUs and currently behave the same as
         ``SCT_013`` device-side.
         """
         UNSET       = 0  # Default after factory reset.
         SCT_013     = 1  # SCT-013 current transformer (shipping default).
-        WIRED_CT    = 2  # Reserved — wired CT class (STANDARD tier).
-        BUILTIN_CT  = 3  # Reserved — built-in CT class (PRO tier).
+        WIRED_CT    = 2  # Reserved — wired CT class.
+        BUILTIN_CT  = 3  # Reserved — built-in CT class.
 except ImportError:
     # MicroPython without ``enum`` — plain class with int attributes.
     # int(RbAmpSensorClass.SCT_013) → 1 (Python int identity).
@@ -218,6 +218,11 @@ class RbAmpPeriodSnapshot:
         self.latch_ms = 0
         self.master_dt_ms = 0
         self.valid = False
+        # STD modules: total over the period (W), net energy (Wh), and whether
+        # the module restarted during it. 0 / 0.0 / False on BASIC.
+        self.avg_p_total = 0.0
+        self.wh_net = 0.0
+        self.module_restarted = False
 
     def __repr__(self):
         return (

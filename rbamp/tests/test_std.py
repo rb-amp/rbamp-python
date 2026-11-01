@@ -429,6 +429,84 @@ def test_std_only_methods_raise_on_basic():
             call()
 
 
+def test_energy_reads_counters_with_multi_latch_caps():
+    """STD image 0x7E advertises MULTI_LATCH (bit 8) together with
+    ON_DEVICE_ENERGY (bit 13). read_std_energy() must keep reading the
+    on-device counters; the latch banks never replace them."""
+    caps = CAPS_FULL | S.CAP_MULTI_LATCH | S.CAP_ONDEVICE_ENERGY
+    assert caps & S.CAP_MULTI_LATCH and caps & S.CAP_ONDEVICE_ENERGY
+    d = _dev(_three_phase(caps=caps, fw=0x0001007E))
+    e = d.read_std_energy()
+    assert e.act_import_wh == 12345  # same counters as the single-latch image
+
+
+def test_basic_only_methods_raise_on_std():
+    """Every BASIC 8-bit-map call refuses on an STD module (v1.6.1 guard).
+
+    On the STD 16-bit pointer map these register addresses mean something
+    else, so hitting them would read/write the wrong location. The guard
+    fires before any bus access, so the mock need not model these regs.
+    """
+    d = _dev(_three_phase())
+    assert d.is_std is True
+    basic_only = (
+        # identity / lifecycle
+        lambda: d.firmware_version,
+        lambda: d.wait_ready(timeout_ms=10),
+        lambda: d.read_variant(),
+        lambda: d.read_capability(),
+        lambda: d.read_product_id(),
+        lambda: d.read_uid(),
+        lambda: d.read_label(),
+        lambda: d.set_label("x"),
+        # period metering (the period API itself is served on STD — see
+        # test_std_period.py; only the module-side latch-duration register is BASIC-only)
+        lambda: d.read_period_latch_ms(),
+        # configuration
+        lambda: d.set_sensor_class(1),
+        lambda: d.set_ct_model(3),
+        lambda: d.set_ct_model_ch(0, 3),
+        lambda: d.set_ct_model_ch_force(0, 3),
+        lambda: d.read_ct_model_ch(0),
+        lambda: d.read_sensor_class(),
+        # reset / address change
+        lambda: d.reset(),
+        lambda: d.factory_reset(),
+        lambda: d.prepare_address_change(0x51),
+        lambda: d.commit_address_change(),
+        # error / event channel
+        lambda: d.read_last_error(),
+        lambda: d.read_event_flags(),
+        lambda: d.clear_event_flags(0xFF),
+        lambda: d.has_error(),
+        lambda: d.clear_error(),
+        # fleet / GC
+        lambda: d.read_fleet_config(),
+        lambda: d.enable_gc(True),
+        lambda: d.set_group_id(1),
+        lambda: d.read_group_id(),
+        lambda: d.read_gc_tick(),
+        # digest
+        lambda: d.read_seq_digest(),
+    )
+    for call in basic_only:
+        with pytest.raises(RbAmpNotSupportedError):
+            call()
+
+
+def test_common_readers_still_work_on_std_after_guard():
+    """The guard must NOT touch the dual-line common readers / read_all."""
+    d = _dev(_three_phase())
+    # These route to the STD client and must not raise NotSupported.
+    d.read_voltage(0)
+    d.read_current(0)
+    d.read_power(0)
+    d.read_power_factor(0)
+    d.read_frequency()
+    s = d.read_all()
+    assert s.channels == 3
+
+
 # ---------------------------------------------------------------------------
 # Coherent-read discipline: each block read in one transaction
 # ---------------------------------------------------------------------------

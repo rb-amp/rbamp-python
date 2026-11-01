@@ -79,8 +79,11 @@ def test_wired_ct_accepts_registered(mock_backend, code):
 
 
 @pytest.mark.parametrize("code", [11, 13])
-def test_wired_ct_rejects_reserved(mock_backend, code):
-    """Reserved rows: allocated in registry, no preset table row -> guaranteed ERR_PARAM."""
+def test_wired_ct_rejects_reserved(mock_backend, monkeypatch, code):
+    """Reserved rows: allocated in registry, no preset table row -> guaranteed ERR_PARAM.
+    No shipped row is reserved any more, so the row is injected."""
+    from rbamp import _sensor_models as _SMX
+    monkeypatch.setitem(_SMX.SENSOR_MODELS, (2, code), ("X", "x", "reserved"))
     mock_backend._regs[R.REG_VERSION] = 0x04
     mock_backend._regs[R.REG_SENSOR_CLASS] = int(RbAmpSensorClass.WIRED_CT)
     dev = RbAmp(mock_backend, addr=0x50)
@@ -595,3 +598,22 @@ def test_builtin_ct_force_still_validates(mock_backend):
     dev = RbAmp(mock_backend, addr=0x50); dev.begin()
     with pytest.raises(RbAmpParamError):
         dev.set_ct_model_ch_force(0, 3)
+
+
+# ---------------------------------------------------------------------------
+# Paired-module force path: firmware lock (ERR_PARAM 0xFE) -> clear error
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("channels,ch", [(3, 0), (7, 4)])
+@pytest.mark.parametrize("cls", [2])
+def test_force_on_locked_paired_module_reports_locked(channels, ch, cls):
+    m = MockBackend(channels=channels, has_voltage=True)
+    m._regs[R.REG_VERSION] = 0x0E
+    m._regs[R.REG_SENSOR_CLASS] = cls
+    m.err_param_pairs.add((cls, 9))
+    dev = RbAmp(m, addr=0x50)
+    dev.begin()
+    with pytest.raises(RbAmpModeError) as ei:
+        dev.set_ct_model_ch_force(ch, 9)
+    assert "configuration locked" in str(ei.value)
+    assert m._regs[R.REG_ERROR] == R.DEV_ERR_OK  # error cleared

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.1] — 2026-11-01
+
+Period metering now works on STD modules with the same calls as on BASIC, the latch-bank calls are added, and BASIC-only calls are refused cleanly on STD modules.
+
+### Added
+- Period metering on STD modules (`read_period_snapshot`, `read_period_avg_power` / `read_period_avg_p`, `read_period_max_power`, `is_period_valid`, `latch_period`, `dev.energy`). The source is decided once at `begin()`: a module with on-device counters uses the difference of two counter readings on the master's schedule (no latch command is sent); a module with latch banks only latches bank 0 (latch-to-latch, at least 300 ms settle); a module with neither raises `RbAmpNotSupportedError`. A counter generation change, or a bank that lost its arm after a module reset, is re-anchored and that period is skipped (`RbAmpStaleError`). The period snapshot gains `avg_p_total`, `wh_net` and `module_restarted`. A counter-based period has no peak power, and a per-channel average only on a single-channel module.
+- Latch-bank calls, available whenever the module reports banks: `dev.std_arm_banks(mask)`, `dev.std_latch(bank)`, `dev.std_read_latch(bank)` (an `RbAmpStdLatch`: P/Q/S, peaks, energy in mW·samples, per-channel energy and average power) and `RbAmp.std_latch_wh(snap, dt_ms, ch)`. A bank's valid flag is sticky, not a freshness flag: read a bank at least 300 ms after latching it.
+- Sensor models 11 (50 A) and 13 (100 A) of the clamp class are characterized, with rated / full-scale / peak limits. Model 12 (80 A) is unchanged.
+
+### Fixed
+- Calls that exist only on the BASIC register map (sensor-class / CT-model configuration, reset and address change, identity registers, error / event channel, fleet and General-Call helpers, `read_period_latch_ms`, `wait_ready`) now raise `RbAmpNotSupportedError` on an STD module instead of reading or writing the wrong address.
+- `set_ct_model_ch_force()` on a factory-paired module reports `RbAmpModeError` ("factory-paired module: configuration locked") when the firmware refuses the write. The force path works in factory mode only.
+
 ## [1.6.0] — 2026-10-22
 
 > Public releases resume with this version; intermediate versions (1.4.x, 1.5.x) were released internally only.

@@ -33,6 +33,7 @@ from ._snapshot import (
     RbAmpParamError,
     RbAmpTimeoutError,
     RbAmpNotSupportedError,
+    RbAmpStaleError,
 )
 
 # --- transport / gating constants (mirror rbamp.c + rbamp_std_decode.h) ---
@@ -46,6 +47,27 @@ START_UA_STEP = 10
 START_UA_MAX  = 2540
 STD_MAX_CHANNELS = 8                # per-channel energy arrays (group max)
 SETTLE_SET_TIME_MS = S.SETTLE_MS_SET_TIME
+LATCH_SETTLE_MIN_MS = S.SETTLE_MS_LATCH_PERIOD   # 300: safe bound for every image
+
+# --- period source (decided once at begin(), from CAPABILITIES) ---
+PERIOD_NONE     = 0     # neither counters nor banks: period calls refuse
+PERIOD_COUNTERS = 1     # on-device counters (bit 13): difference of two readings
+PERIOD_LATCH    = 2     # latch banks only (bit 8): latch-to-latch on bank 0
+LATCH_TOTAL = 0xFF      # channel selector for latch_wh(): the module total
+
+
+def period_source(caps):
+    """Period source for a CAPABILITIES word. Counters win whenever bit 13 is
+    set (image 0x7E advertises both bits); banks stay a separate tool."""
+    if caps & S.CAP_ONDEVICE_ENERGY:
+        return PERIOD_COUNTERS
+    if caps & S.CAP_MULTI_LATCH:
+        return PERIOD_LATCH
+    return PERIOD_NONE
+
+
+def has_banks(caps):
+    return bool(caps & S.CAP_MULTI_LATCH)
 
 # --- phase sequence (PHASE_SEQ 0x0012) ---
 PHASE_SEQ_NA       = 0
@@ -384,6 +406,65 @@ def energy_delta(prev, now):
     return delta, module_restarted
 
 
+class RbAmpStdLatch:
+    """One latched period from an STD latch bank (:meth:`RbAmp.std_read_latch`).
+
+    The module keeps 8 independent banks; a bank accumulates while its bit is
+    set in the arm mask and a latch snapshots AND resets it. A period is the
+    interval between two latches of the same bank, measured by the MASTER's
+    clock. ``valid`` only says the bank has EVER been latched (sticky) — it is
+    not a freshness flag. ``win_count == 0``: not armed or nothing elapsed.
+    Energy is the raw signed accumulator in mW·samples; convert with
+    :func:`latch_wh`.
+    """
+
+    __slots__ = (
+        "bank", "valid", "channels", "p_avg", "q_avg", "s_avg",
+        "max_p", "max_i", "max_u", "min_u",
+        "e_import_mws", "e_export_mws", "nsamp", "win_count",
+        "p_avg_ch", "e_import_ch_mws", "e_export_ch_mws",
+    )
+
+    def __init__(self):
+        self.bank = 0
+        self.valid = False
+        self.channels = 0
+        self.p_avg = self.q_avg = self.s_avg = 0.0
+        self.max_p = self.max_i = self.max_u = self.min_u = 0.0
+        self.e_import_mws = 0
+        self.e_export_mws = 0
+        self.nsamp = 0
+        self.win_count = 0
+        self.p_avg_ch = [0.0] * STD_MAX_CHANNELS
+        self.e_import_ch_mws = [0] * STD_MAX_CHANNELS
+        self.e_export_ch_mws = [0] * STD_MAX_CHANNELS
+
+    def __repr__(self):
+        return ("RbAmpStdLatch(bank={}, valid={}, p_avg={:.3f}W, nsamp={}, "
+                "win_count={})").format(self.bank, self.valid, self.p_avg,
+                                        self.nsamp, self.win_count)
+
+
+def latch_wh(snap, dt_ms, ch=LATCH_TOTAL):
+    """Convert a latch snapshot's mW·samples energy to Wh.
+
+    Returns ``(wh_import, wh_export)`` (export is <= 0). ``ch`` is a channel
+    index or :data:`LATCH_TOTAL`. Raises :class:`RbAmpParamError` for a bad
+    channel and :class:`RbAmpStaleError` when the snapshot has no samples.
+    """
+    if ch != LATCH_TOTAL and not (0 <= ch < snap.channels):
+        raise RbAmpParamError("channel {} out of range".format(ch))
+    if snap.nsamp == 0:
+        raise RbAmpStaleError("latch snapshot has no samples")
+    if ch == LATCH_TOTAL:
+        e_pos, e_neg = snap.e_import_mws, snap.e_export_mws
+    else:
+        e_pos, e_neg = snap.e_import_ch_mws[ch], snap.e_export_ch_mws[ch]
+    # mW·samples -> Wh: /1000 (mW->W) /3600 (s->h) x seconds-per-sample.
+    per_sample_h = (dt_ms / 1000.0) / snap.nsamp / 3600.0
+    return e_pos / 1000.0 * per_sample_h, e_neg / 1000.0 * per_sample_h
+
+
 # ---------------------------------------------------------------------------
 # STD transport + read/command client
 # ---------------------------------------------------------------------------
@@ -408,6 +489,7 @@ class _StdClient:
         self.channels = n_current if n_current <= STD_MAX_CHANNELS else STD_MAX_CHANNELS
         self.fw_ver = 0
         self._cmd_seq = 0
+        self.period_source = period_source(caps)
 
     # ---- discovery ------------------------------------------------------
 
@@ -679,6 +761,65 @@ class _StdClient:
                 energy_decode_group_fine(e, gu, n)
         energy_fill_coarse(e, fine, fine_rea, have_mwh)
         return e
+
+    # ---- latch banks ------------------------------------------------------
+
+    def latch_bank(self, bank):
+        """Latch one bank: target register first, opcode second (two
+        transactions — the module dispatches the opcode from its main loop).
+        Does not wait; the snapshot is serviced at the next window boundary,
+        so read it no sooner than :data:`LATCH_SETTLE_MIN_MS` later."""
+        self._write(S.REG_LATCH_BANK, bytes([bank & 0xFF]))
+        self._wait_idle(1000)
+        self._mark_seq()
+        self._cmd(S.CMD_LATCH_PERIOD)
+
+    def arm_banks(self, mask):
+        self._write(S.REG_PERIOD_ARM, bytes([mask & 0xFF]))
+
+    def ensure_armed(self, bank):
+        """Arm one bank if its bit is clear (read-modify-write, other banks
+        stay armed). Returns True if it already was armed."""
+        arm = self._read_u8(S.REG_PERIOD_ARM)
+        bit = 1 << bank
+        if arm & bit:
+            return True
+        self._write(S.REG_PERIOD_ARM, bytes([(arm | bit) & 0xFF]))
+        return False
+
+    def read_latch(self, bank):
+        """Read and decode one latch bank (:class:`RbAmpStdLatch`).
+
+        Raises :class:`RbAmpStaleError` if the bank has never been latched."""
+        out = RbAmpStdLatch()
+        out.bank = bank
+        out.channels = self.channels
+        pd = self._read_u8(S.REG_PD_VALID)
+        out.valid = bool((pd >> bank) & 1)
+        if not out.valid:
+            raise RbAmpStaleError("latch bank {} was never latched".format(bank))
+        base = S.LATCH(bank)
+        b = self._read(base, S.LATCH_CHE_BASE + self.channels * S.LATCH_CHE_STRIDE)
+        out.p_avg = _i32(b, S.LATCH_P) * 1e-3
+        out.q_avg = _i32(b, S.LATCH_Q) * 1e-3
+        out.s_avg = _i32(b, S.LATCH_S) * 1e-3
+        out.e_import_mws = _i64(b, S.LATCH_E_POS)
+        out.e_export_mws = _i64(b, S.LATCH_E_NEG)
+        out.nsamp = _u32(b, S.LATCH_NSAMP)
+        out.win_count = _u32(b, S.LATCH_WIN_CNT)
+        out.max_p = _i32(b, S.LATCH_MAX_P) * 1e-3
+        out.max_i = _i32(b, S.LATCH_MAX_I) * 1e-6
+        out.max_u = _i32(b, S.LATCH_MAX_U) * 1e-3
+        out.min_u = _i32(b, S.LATCH_MIN_U) * 1e-3
+        for c in range(self.channels):
+            p = S.LATCH_CHE(c)
+            out.e_import_ch_mws[c] = _i64(b, p + S.LATCH_CHE_E_POS)
+            out.e_export_ch_mws[c] = _i64(b, p + S.LATCH_CHE_E_NEG)
+            # Contract: per-channel average P = (E_pos + E_neg) / NSAMP [mW].
+            out.p_avg_ch[c] = (
+                (out.e_import_ch_mws[c] + out.e_export_ch_mws[c]) / out.nsamp * 1e-3
+                if out.nsamp else 0.0)
+        return out
 
     # ---- config ---------------------------------------------------------
 

@@ -39,8 +39,21 @@ from ._snapshot import (
     RbAmpParamError,
     RbAmpModeError,
     RbAmpVersionError,
+    RbAmpNotSupportedError,
 )
 from ._energy import RbAmpEnergy
+
+
+# STD modules are imported lazily so a BASIC-only MicroPython board never
+# loads the (large) 16-bit register map.
+def _stdm():
+    from . import _std
+    return _std
+
+
+def _stdr():
+    from . import _std_registers
+    return _std_registers
 
 
 # ---------------------------------------------------------------------------
@@ -166,6 +179,10 @@ class RbAmp:
         # STD line (16-bit map): set by begin() when the 'ST' identity probe
         # succeeds; None = BASIC (8-bit) module. See :mod:`rbamp._std`.
         self._std = None
+        # STD period path state (see _std_period_* below): counter anchor,
+        # last consumed total average (single-channel modules).
+        self._std_anchor = None
+        self._std_last_avg = None
 
         # SCT-013 rating-switch correction (BASIC fw <= 1.4.19). Per-channel
         # scale applied to I/P/energy; 1.0 = no correction. Computed at begin()
@@ -245,8 +262,10 @@ class RbAmp:
                 self._has_voltage_hw = std.n_voltage > 0
                 self._topology = std.channels  # count may sit outside the BASIC enum
                 self._log_info(
-                    "begin: STD module map=0x{:02X} fw=0x{:08X} channels={} V={}",
-                    std.map_version, std.fw_ver, std.channels, std.n_voltage)
+                    "begin: STD module map=0x{:02X} fw=0x{:08X} channels={} V={} period={}",
+                    std.map_version, std.fw_ver, std.channels, std.n_voltage,
+                    ("none", "counters", "latch-banks")[std.period_source])
+                self._std_prime_period()
                 return
         version = self._io.read_byte(self._addr, R.REG_VERSION)
         if version == 0 or version == 0xFF:
@@ -293,6 +312,7 @@ class RbAmp:
         Raises:
             RbAmpTimeoutError: bit 0 did not assert within ``timeout_ms``.
         """
+        self._require_basic()
         deadline = self._io.now_ms() + timeout_ms
         while self._io.ms_diff(deadline, self._io.now_ms()) > 0:
             try:
@@ -307,6 +327,7 @@ class RbAmp:
     @property
     def firmware_version(self):
         """Device firmware version byte (REG_VERSION). Read on access."""
+        self._require_basic("is_std / read_std_health()")
         return self._io.read_byte(self._addr, R.REG_VERSION)
 
     @property
@@ -501,6 +522,23 @@ class RbAmp:
                 "STD-line call on a BASIC (8-bit) module — not supported")
         return self._std
 
+    def _require_basic(self, alt=None):
+        """Guard for BASIC-only methods that read/write the 8-bit register map.
+
+        On an STD module (16-bit pointer map) those register addresses mean
+        something else entirely, so the call is refused rather than silently
+        hitting the wrong location. ``alt`` names the STD replacement when one
+        exists. Common readers (voltage/current/power/power_factor/frequency)
+        and ``read_all`` are dual-line and do NOT call this.
+        """
+        if self._std is not None:
+            from ._snapshot import RbAmpNotSupportedError
+            msg = ("call targets the BASIC 8-bit register map; this module is "
+                   "on the STD line")
+            if alt:
+                msg += " — use {} instead".format(alt)
+            raise RbAmpNotSupportedError(msg)
+
     def read_std_voltage(self, phase=0):
         """Full STD voltage block (RMS/peak/THD/angle) for ``phase``."""
         return self._require_std().read_voltage(phase)
@@ -651,6 +689,14 @@ class RbAmp:
         Raises:
             RbAmpIOError: on transport failure.
         """
+        if self._std is not None:
+            src = self._std.period_source
+            if src == _stdm().PERIOD_LATCH:
+                self._std.latch_bank(0)
+                return
+            if src == _stdm().PERIOD_COUNTERS:
+                return  # counter modules have nothing to latch
+            raise self._std_no_period()
         self._io.write_byte(self._addr, R.REG_COMMAND, R.CMD_LATCH_PERIOD)
 
     def is_period_valid(self):
@@ -659,6 +705,14 @@ class RbAmp:
         Returns:
             bool: True if the latched snapshot at 0xDC/0xE0/0xEC is fresh.
         """
+        if self._std is not None:
+            src = self._std.period_source
+            if src == _stdm().PERIOD_LATCH:
+                # Bank 0 has a snapshot — sticky, not a freshness flag.
+                return (self._std._read_u8(_stdr().REG_PD_VALID) & 0x01) != 0
+            if src == _stdm().PERIOD_COUNTERS:
+                return self._std_anchor is not None
+            raise self._std_no_period()
         return (self._io.read_byte(self._addr, R.REG_V03_PERIOD_VALID) & 0x01) != 0
 
     def read_period_avg_power(self, ch=0):
@@ -673,6 +727,20 @@ class RbAmp:
         Must be called after :meth:`latch_period` + 50 ms + valid check.
         """
         self._check_channel(ch)
+        if self._std is not None:
+            src = self._std.period_source
+            if src == _stdm().PERIOD_LATCH:
+                return self._std.read_latch(0).p_avg_ch[ch]
+            if src == _stdm().PERIOD_COUNTERS:
+                # Counters are totals: a per-channel average exists only on a
+                # single-channel module, once a period has been consumed.
+                if self._channels != 1:
+                    raise RbAmpNotSupportedError(
+                        "counter-based period has no per-channel average")
+                if self._std_last_avg is None:
+                    raise RbAmpStaleError("no period consumed yet")
+                return self._std_last_avg
+            raise self._std_no_period()
         if ch > 2:
             value = self._read_window_float(R.CHFIELD_PERIOD_AVG_P, ch, kind="p")
         else:
@@ -691,6 +759,11 @@ class RbAmp:
 
     def read_period_max_power(self):
         """Read the channel-0 peak-power-per-period register (0xE0) in W."""
+        if self._std is not None:
+            if self._std.period_source != _stdm().PERIOD_LATCH:
+                raise RbAmpNotSupportedError(
+                    "no period peak power on this module (counter-based period)")
+            return self._std.read_latch(0).max_p
         return self._read_float_le(R.REG_V03_PERIOD_MAX_P, kind="p")
 
     def read_period_latch_ms(self):
@@ -700,6 +773,7 @@ class RbAmp:
         wall-clock (``master_dt_ms`` from :meth:`read_period_snapshot`)
         for energy integration; this is diagnostic only.
         """
+        self._require_basic("read_period_snapshot() (master_dt_ms)")
         return self._read_u32_le(R.REG_V03_PERIOD_LATCH_MS)
 
     def read_period_snapshot(self, settle_ms=50, skip_latch=False):
@@ -727,6 +801,13 @@ class RbAmp:
             RbAmpStaleError: period-valid status bit == 0.
             RbAmpIOError: any underlying transport failure.
         """
+        if self._std is not None:
+            src = self._std.period_source
+            if src == _stdm().PERIOD_LATCH:
+                return self._std_period_latch(settle_ms, skip_latch)
+            if src == _stdm().PERIOD_COUNTERS:
+                return self._std_period_counters()
+            raise self._std_no_period()
         if not skip_latch:
             self._io.write_byte(self._addr, R.REG_COMMAND, R.CMD_LATCH_PERIOD)
 
@@ -769,6 +850,176 @@ class RbAmp:
         self._have_last_latch = True
         self._energy.tick(out, self._channels)
         return out
+
+
+    # ---- STD period path (counters / latch banks) ---------------------------
+
+    def _std_no_period(self):
+        return RbAmpNotSupportedError(
+            "this STD module has neither on-device counters nor latch banks — "
+            "no period path")
+
+    def _std_prime_period(self):
+        """(Re)start the library's period path: bank 0 armed + primer latch,
+        or the counter anchor. Called from begin() and after a lost arm."""
+        std = self._std
+        if std.period_source == _stdm().PERIOD_LATCH:
+            std.ensure_armed(0)
+            std.latch_bank(0)
+            self._last_latch_ms = self._io.now_ms()
+            self._have_last_latch = True
+        elif std.period_source == _stdm().PERIOD_COUNTERS:
+            if self._std_anchor is None:
+                self._std_anchor = std.read_energy()
+                self._last_latch_ms = self._io.now_ms()
+                self._have_last_latch = True
+
+    def _std_period_latch(self, settle_ms, skip_latch):
+        std = self._std
+        if not skip_latch:
+            std.latch_bank(0)
+            # The latch is serviced at the next window boundary: a shorter
+            # settle would read the PREVIOUS snapshot as fresh.
+            if settle_ms < _stdm().LATCH_SETTLE_MIN_MS:
+                settle_ms = _stdm().LATCH_SETTLE_MIN_MS
+        now_ms = self._io.now_ms()
+        out = RbAmpPeriodSnapshot(self._channels)
+        if self._have_last_latch:
+            out.master_dt_ms = self._io.ms_diff(now_ms, self._last_latch_ms)
+        self._io.sleep_ms(settle_ms)
+        if not skip_latch:
+            std._check_cmd_error()
+        snap = std.read_latch(0)   # RbAmpStaleError if never latched
+        if snap.win_count == 0:
+            # Empty: no window elapsed, or the bank lost its arm in a module
+            # reset. Tell them apart by the mask; on a lost arm re-arm + primer
+            # and drop this window.
+            if not std.ensure_armed(0):
+                self._log_info("period: bank 0 was DISARMED (module reset?) — "
+                               "re-armed, this window is skipped")
+                std.latch_bank(0)
+                self._last_latch_ms = self._io.now_ms()
+                self._have_last_latch = True
+            raise RbAmpStaleError("period snapshot is empty (no window elapsed / bank was disarmed)")
+        n = self._channels if self._channels <= len(out.avg_p) else len(out.avg_p)
+        for ch in range(n):
+            out.avg_p[ch] = snap.p_avg_ch[ch]
+        out.max_p = snap.max_p
+        out.latch_ms = 0   # no module-side clock on this line
+        out.valid = True
+        out.avg_p_total = snap.p_avg
+        try:
+            wh_in, wh_out = _stdm().latch_wh(snap, out.master_dt_ms)
+            out.wh_net = wh_in + wh_out   # the export bucket is <= 0
+        except RbAmpError:
+            pass
+        self._last_latch_ms = now_ms
+        self._have_last_latch = True
+        self._energy.tick(out, self._channels)
+        return out
+
+    def _std_period_counters(self):
+        """Counter modules: a period is the difference of two counter readings
+        on the master's schedule. No latch command is sent."""
+        std = self._std
+        if self._std_anchor is None:
+            self._std_anchor = std.read_energy()
+            self._last_latch_ms = self._io.now_ms()
+            self._have_last_latch = True
+            raise RbAmpStaleError("first read only anchors the counters")
+        now_ms = self._io.now_ms()
+        dt_ms = self._io.ms_diff(now_ms, self._last_latch_ms) if self._have_last_latch else 0
+        cur = std.read_energy()
+        d, restarted = _stdm().energy_delta(self._std_anchor, cur)
+        if d is None:
+            self._log_info("period: life-time counters discontinuous — re-anchored, "
+                           "this period is skipped")
+            self._std_anchor = cur
+            self._last_latch_ms = now_ms
+            raise RbAmpStaleError("counters discontinuous (generation changed)")
+        mwh = std.map_version >= 0x36
+        if d.fine:
+            net_wh = d.act_net_uwh / 1e6
+        elif mwh:
+            net_wh = d.act_net_mwh / 1000.0
+        else:
+            net_wh = float(d.act_net_wh)
+        avg = net_wh * 3.6e6 / dt_ms if dt_ms > 0 else 0.0
+        out = RbAmpPeriodSnapshot(self._channels)
+        ch_wh = [None] * self._channels
+        for ch in range(self._channels):
+            if self._channels == 1:
+                ch_wh[ch] = net_wh        # one channel = the total
+            elif mwh and d.channels > ch:
+                ch_wh[ch] = ((d.ch_import_uwh[ch] - d.ch_export_uwh[ch]) / 1e6 if d.fine
+                             else (d.ch_import_mwh[ch] - d.ch_export_mwh[ch]) / 1000.0)
+        n = self._channels if self._channels <= len(out.avg_p) else len(out.avg_p)
+        for ch in range(n):
+            if ch_wh[ch] is None:
+                out.avg_p[ch] = float("nan")   # no usable per-channel counter
+            else:
+                out.avg_p[ch] = ch_wh[ch] * 3.6e6 / dt_ms if dt_ms > 0 else 0.0
+        out.max_p = float("nan")               # no envelope on the counter path
+        out.latch_ms = 0
+        out.master_dt_ms = dt_ms
+        out.valid = True
+        out.avg_p_total = avg
+        out.wh_net = net_wh
+        out.module_restarted = restarted
+        for ch in range(self._channels):
+            if ch_wh[ch] is not None:
+                self._energy.add_wh(ch, ch_wh[ch])
+        self._std_anchor = cur
+        self._last_latch_ms = now_ms
+        self._have_last_latch = True
+        self._std_last_avg = avg
+        return out
+
+    # ---- STD latch-bank API (CAPABILITIES bit 8) -----------------------------
+
+    def _require_banks(self, bank=None):
+        std = self._require_std()
+        if not _stdm().has_banks(std.caps):
+            raise RbAmpNotSupportedError("module has no latch banks")
+        if bank is not None and not (0 <= bank < _stdr().LATCH_MAX):
+            raise RbAmpParamError("bank must be 0..{}".format(_stdr().LATCH_MAX - 1))
+        return std
+
+    def std_arm_banks(self, mask):
+        """Set the arm mask (bit i = bank i accumulates). RAM on the module —
+        any module reset clears it. Clearing bit 0 starves the library's own
+        period path."""
+        std = self._require_banks()
+        if not (mask & 0x01) and std.period_source == _stdm().PERIOD_LATCH:
+            self._log_info("arm mask 0x{:02X} clears bank 0 — read_period_snapshot will report EMPTY", mask)
+        std.arm_banks(mask)
+
+    def std_latch(self, bank):
+        """Latch one bank (snapshot + reset). Read it >= 300 ms later."""
+        self._require_banks(bank).latch_bank(bank)
+
+    def std_read_latch(self, bank):
+        """Read one latched bank as :class:`rbamp._std.RbAmpStdLatch`.
+
+        ``PD_VALID`` is sticky (bank EVER latched), not freshness — wait at
+        least one window (300 ms is a safe bound) after :meth:`std_latch`.
+        Raises :class:`RbAmpStaleError` for a never-latched bank, and — after
+        re-arming and primer-latching it — for an empty bank that had lost its
+        arm (module reset): drop that period and restart your own dt anchor."""
+        std = self._require_banks(bank)
+        snap = std.read_latch(bank)
+        if snap.win_count == 0 and not std.ensure_armed(bank):
+            std.latch_bank(bank)
+            raise RbAmpStaleError(
+                "latch bank {} was DISARMED (module reset?) — re-armed and "
+                "primer-latched; drop this period".format(bank))
+        return snap
+
+    @staticmethod
+    def std_latch_wh(snap, dt_ms, ch=0xFF):
+        """``(wh_import, wh_export)`` of a latch snapshot over ``dt_ms`` of the
+        master's clock. ``ch`` = channel index or ``LATCH_TOTAL`` (default)."""
+        return _stdm().latch_wh(snap, dt_ms, ch)
 
     # =====================================================================
     # Energy
@@ -855,6 +1106,7 @@ class RbAmp:
                 WIRED_CT / BUILTIN_CT) and ``cls`` differs — reconfiguring it
                 would clear the fitted-sensor calibration. Refused.
         """
+        self._require_basic()
         cls_int = int(cls)
         if cls_int < 0 or cls_int > 3:
             raise RbAmpParamError(
@@ -1002,10 +1254,17 @@ class RbAmp:
         module is factory-paired (class 2/3) or already holds the code. For
         technicians re-sensoring a unit; the module still validates the
         (class, code) preset and raises :class:`RbAmpParamError` on a bad pair.
+
+        On a factory-paired module (class 2/3) firmware 1.4.22+ refuses the
+        write with ERR_PARAM once any channel is bound; that is reported as
+        :class:`RbAmpModeError` ("factory-paired module: configuration
+        locked"), not a parameter error. The force path works in factory mode
+        only.
         """
         self._set_ct_model_ch_impl(channel, code, force=True)
 
     def _set_ct_model_ch_impl(self, channel, code, force):
+        self._require_basic()
         if channel < 0 or channel >= self._channels:
             raise RbAmpParamError(
                 "channel must be 0..{}, got {}".format(self._channels - 1, channel)
@@ -1029,6 +1288,8 @@ class RbAmp:
             self._io.write_byte(self._addr, R.REG_CT_MODEL, code)
             self._io.write_byte(self._addr, R.REG_COMMAND, R.CMD_SET_CT_MODEL_CH0 + channel)
             self._io.sleep_ms(5)
+            if force:
+                self._raise_if_paired_locked(channel)
             self._save_user_config()
             return
 
@@ -1047,6 +1308,8 @@ class RbAmp:
                 self._io.write_byte(self._addr, R.REG_COMMAND, R.CMD_CLEAR_ERROR)
             except RbAmpError:
                 pass
+            if force:
+                self._raise_paired_locked_if_class(channel)
             raise RbAmpParamError(
                 "device rejected (class,model)=({},{}) for channel {} — "
                 "REG_ERROR=DEV_ERR_PARAM (0xFE). Channel model unchanged. "
@@ -1055,6 +1318,30 @@ class RbAmp:
                     self._io.read_byte(self._addr, R.REG_SENSOR_CLASS),
                     code, channel))
         self._save_user_config()
+
+    def _raise_paired_locked_if_class(self, channel):
+        """Raise the locked-configuration error if the sensor class is 2/3."""
+        cls = self._io.read_byte(self._addr, R.REG_SENSOR_CLASS)
+        if _sensor_class_paired(cls):
+            raise RbAmpModeError(
+                "factory-paired module: configuration locked (channel {}, "
+                "sensor class {}). Firmware refuses class/model writes once a "
+                "channel is bound; the force path works in factory mode "
+                "only.".format(channel, cls))
+
+    def _raise_if_paired_locked(self, channel):
+        """After a forced flat-path write: ERR_PARAM on a class 2/3 module
+        means the firmware locked the configuration (not a bad code)."""
+        if self._io.read_byte(self._addr, R.REG_ERROR) != R.DEV_ERR_PARAM:
+            return
+        try:
+            self._io.write_byte(self._addr, R.REG_COMMAND, R.CMD_CLEAR_ERROR)
+        except RbAmpError:
+            pass
+        self._raise_paired_locked_if_class(channel)
+        raise RbAmpParamError(
+            "device rejected the CT model for channel {} — REG_ERROR="
+            "DEV_ERR_PARAM (0xFE). Channel model unchanged.".format(channel))
 
     def read_ct_model_ch(self, channel):
         """Read the CT model code APPLIED on the given channel.
@@ -1076,6 +1363,7 @@ class RbAmp:
         Raises:
             RbAmpParamError: channel outside 0..channels-1.
         """
+        self._require_basic()
         if channel < 0 or channel >= self._channels:
             raise RbAmpParamError(
                 "channel must be 0..{}, got {}".format(self._channels - 1, channel))
@@ -1092,6 +1380,7 @@ class RbAmp:
             int: wire encoding — 0 UNSET, 1 SCT_013, 2 WIRED_CT, 3 BUILTIN_CT.
             On pre-v1.2 firmware the register is unmapped and reads 0.
         """
+        self._require_basic()
         return self._io.read_byte(self._addr, R.REG_SENSOR_CLASS)
 
     # =====================================================================
@@ -1343,6 +1632,7 @@ class RbAmp:
         Raises:
             RbAmpParamError: address out of range or equal to current.
         """
+        self._require_basic()
         if new_addr < 0x08 or new_addr > 0x77 or new_addr == self._addr:
             raise RbAmpParamError(
                 "new_addr must be in 0x08..0x77 and != current ({:#04x})".format(self._addr)
@@ -1369,6 +1659,7 @@ class RbAmp:
             RbAmpParamError: no change armed.
             RbAmpTimeoutError: arm older than 5 s.
         """
+        self._require_basic()
         if not self._addr_change_armed:
             raise RbAmpParamError("no address change armed; call prepare_address_change first")
         elapsed = self._io.ms_diff(self._io.now_ms(), self._pending_armed_ms)
@@ -1407,6 +1698,7 @@ class RbAmp:
             :meth:`set_sensor_class` + :meth:`set_ct_model` once they are
             available on the firmware. **Not a routine operation.**
         """
+        self._require_basic()
         self._io.write_byte(self._addr, R.REG_COMMAND, R.CMD_FACTORY_RESET)
         self._io.sleep_ms(R.SETTLE_MS_FACTORY_RESET)
 
@@ -1420,6 +1712,7 @@ class RbAmp:
     def reset(self):
         """Issue CMD_RESET (0x01), wait 100 ms, and recompute the SCT rating
         correction (a reset is a restart — see SCT_RATING_SWITCH.md §2)."""
+        self._require_basic()
         self._raw_reset()
         self._refresh_ct_scales()
 
@@ -1433,6 +1726,7 @@ class RbAmp:
         Returns:
             int: 1=UI1, 2=UI2, 3=UI3, 4=I1, 5=I2, 6=I3; other = unknown.
         """
+        self._require_basic()
         return self._io.read_byte(self._addr, R.REG_HW_VARIANT)
 
     def read_capability(self):
@@ -1441,6 +1735,7 @@ class RbAmp:
         Branch on capability bits, never on firmware-version heuristics
         (truth-doc §1.4). Returns 0 on read failure.
         """
+        self._require_basic("read_std_health()")
         return self._read_u16_le(R.REG_CAPABILITY)
 
     def read_product_id(self):
@@ -1449,6 +1744,7 @@ class RbAmp:
         Returns 0x01 = rbAmp sensor (the only family this lib supports).
         Other values = different device family; library does not interpret.
         """
+        self._require_basic()
         return self._io.read_byte(self._addr, R.REG_PRODUCT_ID)
 
     def read_uid(self):
@@ -1457,6 +1753,7 @@ class RbAmp:
         Returns:
             bytes: 12-byte UID payload (little-endian 3×u32 from UID_BASE).
         """
+        self._require_basic()
         return bytes(
             self._io.read_byte(self._addr, R.REG_UID + i) for i in range(12)
         )
@@ -1468,6 +1765,7 @@ class RbAmp:
             str: Label as utf-8 string with trailing NULs stripped.
                 Empty string = unset.
         """
+        self._require_basic()
         raw = bytes(
             self._io.read_byte(self._addr, R.REG_LABEL + i) for i in range(R.REG_LABEL_SIZE)
         ).rstrip(b"\x00")
@@ -1490,6 +1788,7 @@ class RbAmp:
         Raises:
             RbAmpParamError: label contains non-ASCII bytes.
         """
+        self._require_basic()
         try:
             data = label.encode("ascii")
         except UnicodeEncodeError:
@@ -1516,14 +1815,17 @@ class RbAmp:
         Returns:
             int: 0x00 = OK, 0xFA..0xFF error classes.
         """
+        self._require_basic()
         return self._io.read_byte(self._addr, R.REG_ERROR)
 
     def read_event_flags(self):
         """Read REG_EVENT_FLAGS (0x2A) — sticky event bitmap."""
+        self._require_basic()
         return self._io.read_byte(self._addr, R.REG_EVENT_FLAGS)
 
     def clear_event_flags(self, mask):
         """Clear sticky event flags by write-1-to-clear mask."""
+        self._require_basic()
         self._io.write_byte(self._addr, R.REG_EVENT_FLAGS, mask & 0xFF)
 
     def has_error(self):
@@ -1532,6 +1834,7 @@ class RbAmp:
 
     def clear_error(self):
         """Issue CMD_CLEAR_ERROR (0x31 opcode) — clears REG_ERROR + EVENT_ERROR bit."""
+        self._require_basic()
         self._io.write_byte(self._addr, R.REG_COMMAND, R.CMD_CLEAR_ERROR)
 
     # =====================================================================
@@ -1543,6 +1846,7 @@ class RbAmp:
 
         Effective only after CMD_RESET (GC ISR wired at boot).
         """
+        self._require_basic()
         return self._io.read_byte(self._addr, R.REG_FLEET_CONFIG)
 
     def enable_gc(self, enable=True):
@@ -1557,6 +1861,7 @@ class RbAmp:
         Args:
             enable (bool): True to receive GC latches; False to opt out.
         """
+        self._require_basic()
         current = self.read_fleet_config()
         new = (current | 0x01) if enable else (current & ~0x01)
         if new == current:
@@ -1578,12 +1883,14 @@ class RbAmp:
         Raises:
             RbAmpParamError: group outside 0..255.
         """
+        self._require_basic()
         if group < 0 or group > 255:
             raise RbAmpParamError("group must be 0..255, got {}".format(group))
         self._io.write_byte(self._addr, R.REG_GROUP_ID, group)
 
     def read_group_id(self):
         """Read REG_GROUP_ID (0x28)."""
+        self._require_basic()
         return self._io.read_byte(self._addr, R.REG_GROUP_ID)
 
     def read_gc_tick(self):
@@ -1593,6 +1900,7 @@ class RbAmp:
         against the master's last broadcast tick to verify per-module
         fleet sync.
         """
+        self._require_basic()
         return self._read_u16_le(R.REG_GC_TICK)
 
     # =====================================================================
@@ -1830,4 +2138,5 @@ class RbAmp:
         Returns:
             int: SEQ byte, 0..255.
         """
+        self._require_basic()
         return self._io.read_byte(self._addr, R.REG_DIGEST + 1)

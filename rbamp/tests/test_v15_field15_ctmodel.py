@@ -20,7 +20,7 @@ is covered in test_v13_stage2 (plain-setter refusal, no-op skip, force).
 import pytest
 
 from rbamp import (
-    RbAmp, RbAmpSensorClass, RbAmpParamError, RbAmpWindowField,
+    RbAmp, RbAmpSensorClass, RbAmpParamError, RbAmpModeError, RbAmpWindowField,
 )
 from rbamp import _registers_v2 as R
 from rbamp import _sensor_models as SM
@@ -139,7 +139,8 @@ def test_read_ct_model_ch5_reselects_before_read():
 # ---------------------------------------------------------------------------
 
 def test_set_ct_model_ch5_err_param_surfaced():
-    """Module rejects (class, code); library raises and channel keeps prior model."""
+    """Forced write on a class-2 module rejected with ERR_PARAM = firmware lock
+    (1.4.22+): library raises the locked-configuration error, model unchanged."""
     m = _ui7_wired_ct()
     # First set ch5 to a known-good model so we can assert non-clobber.
     m._channel_models[5] = 6  # WIRED_CT CLAMP2000_1A
@@ -147,7 +148,7 @@ def test_set_ct_model_ch5_err_param_surfaced():
     m.err_param_pairs.add((int(RbAmpSensorClass.WIRED_CT), 7))
 
     dev = RbAmp(m, addr=0x50); dev.begin()
-    with pytest.raises(RbAmpParamError):
+    with pytest.raises(RbAmpModeError):
         dev.set_ct_model_ch_force(5, 7)
 
     # Rule 2 (non-clobber): channel keeps prior model.
@@ -159,7 +160,7 @@ def test_set_ct_model_ch5_err_param_clears_error_reg():
     m = _ui7_wired_ct()
     m.err_param_pairs.add((int(RbAmpSensorClass.WIRED_CT), 8))
     dev = RbAmp(m, addr=0x50); dev.begin()
-    with pytest.raises(RbAmpParamError):
+    with pytest.raises(RbAmpModeError):
         dev.set_ct_model_ch_force(4, 8)
     # After exception + cleanup, REG_ERROR should be back to OK.
     assert m._regs[R.REG_ERROR] == R.DEV_ERR_OK
@@ -169,11 +170,13 @@ def test_set_ct_model_ch5_err_param_clears_error_reg():
 # Rule 4: registry as sole source (no hand-maintained whitelist)
 # ---------------------------------------------------------------------------
 
-def test_client_rejects_reserved_row_client_side():
-    """Reserved status in registry (row exists, no preset table entry)."""
+def test_client_rejects_reserved_row_client_side(monkeypatch):
+    """Reserved status in registry (row exists, no preset table entry).
+    No shipped row is reserved any more, so one is injected for the check."""
+    monkeypatch.setitem(SM.SENSOR_MODELS, (2, 11),
+                        ("CLAMP2000_50A", "Clamp 2000:1, 50 A", "reserved"))
     m = _ui7_wired_ct()
     dev = RbAmp(m, addr=0x50); dev.begin()
-    # WIRED_CT model 11 = CLAMP2000_50A, status=reserved.
     with pytest.raises(RbAmpParamError) as ei:
         dev.set_ct_model_ch_force(3, 11)
     assert "RESERVED" in str(ei.value)
@@ -198,13 +201,13 @@ def test_registry_has_v145_wired_ct_expansion():
         assert "Clamp 2000:1" in desc
 
 
-def test_registry_reserved_wired_ct_11_13():
-    """Rows allocated but no preset: 11/13 for 50/100 A SKUs.
-    (10 = CLAMP2000_30A became characterized in the 2026-09-04 registry.)"""
-    for code in (11, 13):
+def test_registry_characterized_wired_ct_11_13():
+    """11 = 50 A (33 ohm), 13 = 100 A (20 ohm): characterized with limits."""
+    for code, lim in ((11, (50.0, 62.5, 88.4)), (13, (100.0, 116.5, 164.7))):
         entry = SM.lookup(2, code)
         assert entry is not None
-        assert entry[2] == "reserved"
+        assert entry[2] == "characterized"
+        assert SM.SENSOR_LIMITS[(2, code)] == lim
 
 
 # ---------------------------------------------------------------------------

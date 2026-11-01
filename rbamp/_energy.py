@@ -80,6 +80,16 @@ class RbAmpEnergy:
             # E_Wh += avg_p_W * dt_s / 3600 — see SPEC §7.
             self._wh[ch] += snap.avg_p[ch] * dt_s / 3600.0
 
+    def add_wh(self, ch, wh):
+        """Add an already-integrated energy amount (Wh) to one channel.
+
+        Used by the counter-based period path, where the module reports energy
+        directly instead of an average power. No-op when disabled."""
+        if not self._enabled or ch < 0:
+            return
+        self._ensure(ch + 1)
+        self._wh[ch] += wh
+
     def wh(self, ch=0):
         """Read the running total Wh for one channel.
 

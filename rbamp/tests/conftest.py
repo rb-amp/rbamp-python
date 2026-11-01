@@ -271,7 +271,10 @@ class MockBackend:
                 R.CMD_SET_CT_MODEL_CH0, R.CMD_SET_CT_MODEL_CH1, R.CMD_SET_CT_MODEL_CH2):
             ch = val - R.CMD_SET_CT_MODEL_CH0
             staged = self._regs[R.REG_CT_MODEL]
-            self._channel_models[ch] = staged & 0xFF
+            if (self._regs[R.REG_SENSOR_CLASS], staged & 0xFF) in self.err_param_pairs:
+                self._regs[R.REG_ERROR] = R.DEV_ERR_PARAM
+            else:
+                self._channel_models[ch] = staged & 0xFF
         # CMD_CLEAR_ERROR clears REG_ERROR.
         if reg == R.REG_COMMAND and val == R.CMD_CLEAR_ERROR:
             self._regs[R.REG_ERROR] = R.DEV_ERR_OK

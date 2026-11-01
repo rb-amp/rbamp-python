@@ -3,7 +3,7 @@ STD line: 16-bit big-endian register pointer, family block map.
 Units: U=mV, I=uA, P=mW, Q=mvar, S=mVA, PF=Q10(1024=1.0), THD=centi-percent(/100=%), FREQ=cHz(/100=Hz), per-window energy=mW*samples(i64), cumulative energy=Wh(i64)/varh(i64), *_MWH fields = mWh(i64)
 """
 
-RBAMP_STD_SCHEMA_CRC32 = 0xB9F0C00E
+RBAMP_STD_SCHEMA_CRC32 = 0x430F51B7
 
 MAP_VERSION = 0x0036  # VERSION reg (0x0003) target
 PTR_WIDTH = 0x0010  # 16-bit BE pointer, auto-increment
