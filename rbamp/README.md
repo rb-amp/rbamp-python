@@ -32,9 +32,8 @@ mpremote cp -r rbamp/ :rbamp/
 
 ## Quick start
 
-Mains voltage can kill. Disconnect and lock out the circuit before
-connecting the L/N terminals or fitting the clamp; have a qualified person
-do mains wiring. Clamp **one** conductor only (L). On an STD module (check
+For work inside an electrical panel, call a qualified electrician. Clamp **one**
+conductor only (L). On an STD module (check
 `dev.is_std`) skip the sensor setup: it is BASIC only and raises
 `RbAmpNotSupportedError`. Period metering works with the same calls as on
 BASIC; `begin()` picks the source (the module's energy counters, or latch

@@ -24,10 +24,8 @@ mpremote mip install github:rb-amp/rbamp-python
 
 ## Quick start (CPython)
 
-Before you start: mains voltage can kill. Disconnect and lock out the
-circuit before connecting the L/N terminals or fitting the clamp; have a
-qualified person do mains wiring. Clamp **one** conductor only (L) — never
-the whole cable. The CT sets the current range, so tell the module which
+Before you start: For work inside an electrical panel, call a qualified electrician. Clamp **one** conductor
+only (L) — never the whole cable. The CT sets the current range, so tell the module which
 clamp you use (below, once per installation). Wait one full period (60 s
 here) before the first `read_period_snapshot()`: a snapshot right after
 `begin()` covers only a fraction of a second and Wh reads ~0.
