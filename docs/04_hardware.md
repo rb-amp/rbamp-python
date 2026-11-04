@@ -10,11 +10,10 @@ The module's mains side is already routed inside the enclosure and
 galvanically isolated — the user works only with the LV side (power +
 I²C + optional `DRDY`).
 
-> ⚠ **Mains safety.** Mains voltage can kill. Disconnect and lock out the
-> circuit before connecting the L/N terminals or fitting the clamp; have a
-> qualified person do mains wiring and any work inside a panel. Clamp **one**
-> conductor only (L) — never the whole cable (clamping L and N reads ~0). The
-> clamp itself is contactless.
+> ⚠ For work inside an electrical panel, call a qualified electrician.
+>
+> Clamp **one** conductor only (L) — never the whole cable (clamping L and N
+> reads ~0). The clamp itself is contactless.
 >
 > **Wire and fuse (voltage connection).** AWG26–22 is enough — the voltage sensor draws very little current. A fuse in the L line is **mandatory**, rated up to 0.1 A.
 

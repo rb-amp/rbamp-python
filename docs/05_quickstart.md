@@ -16,11 +16,10 @@ choosing an SCT-013 by range), see the neighboring chapters:
 
 ## What you'll need
 
-> ⚠ **Mains safety.** Mains voltage can kill. Disconnect and lock out the
-> circuit before connecting the L/N terminals or fitting the clamp; have a
-> qualified person do mains wiring and any work inside a panel. Clamp **one**
-> conductor only (L) — never the whole cable (clamping L and N reads ~0). The
-> clamp itself is contactless.
+> ⚠ For work inside an electrical panel, call a qualified electrician.
+>
+> Clamp **one** conductor only (L) — never the whole cable (clamping L and N
+> reads ~0). The clamp itself is contactless.
 
 
 - An rbAmp module (any module line, UI1 for simplicity)
@@ -99,11 +98,10 @@ toward the load**. See more in [04 · Wiring](04_hardware.md).
 
 ![Connecting the clamp on the L wire with its arrow toward the load, and the mains reference terminals.](images/mains-ct-connection.png)
 
-> ⚠ **Mains safety.** Mains voltage can kill. Disconnect and lock out the
-> circuit before connecting the L/N terminals or fitting the clamp; have a
-> qualified person do mains wiring and any work inside a panel. Clamp **one**
-> conductor only (L) — never the whole cable (clamping L and N reads ~0). The
-> clamp itself is contactless.
+> ⚠ For work inside an electrical panel, call a qualified electrician.
+>
+> Clamp **one** conductor only (L) — never the whole cable (clamping L and N
+> reads ~0). The clamp itself is contactless.
 
 
 ## Step 3 — First script (RT read)
