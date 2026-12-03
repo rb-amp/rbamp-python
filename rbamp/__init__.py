@@ -91,7 +91,7 @@ from ._sct_rating import (
 )
 
 #: Package version (PEP 440). Library SemVer is independent of protocol SemVer.
-__version__ = "1.6.1"
+__version__ = "1.6.2"
 
 #: Re-exported for convenience — protocol version this library was built for.
 __protocol_version__ = RBAMP_PROTOCOL_VERSION

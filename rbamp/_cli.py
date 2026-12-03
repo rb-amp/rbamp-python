@@ -6,7 +6,7 @@ Subcommands:
     period     — issue CMD_LATCH_PERIOD and print the snapshot
     scan       — I2C scan to find rbAmp devices on the bus
     info       — variant / firmware / topology
-    address    — change the slave address (factory-provisioning only)
+    address    — change the slave address (two-phase commit)
 
 Examples:
     rbamp --bus 1 --addr 0x50 read
@@ -122,7 +122,7 @@ def _cmd_address(args, dev):
     new_addr = int(args.new_addr, 0)
     print(f"current address: 0x{dev.address:02X}")
     print(f"new address:     0x{new_addr:02X}")
-    print("device MUST be in factory provisioning mode (REG_MODE == 1).")
+    print("the module restarts at the new address (bus unavailable for ~1 s).")
     if not args.yes:
         if input("proceed? [y/N] ").strip().lower() != "y":
             print("aborted.")
@@ -161,7 +161,7 @@ def main(argv=None):
     sub.add_parser("scan", help="Scan the bus for rbAmp devices")
     sub.add_parser("info", help="Print variant / firmware / topology")
 
-    p_addr = sub.add_parser("address", help="Change the slave address (factory-provisioning only)")
+    p_addr = sub.add_parser("address", help="Change the slave address (two-phase commit; the module restarts)")
     p_addr.add_argument("new_addr", help="New address (e.g. 0x51)")
     p_addr.add_argument("--yes", action="store_true",
                         help="Don't prompt; proceed immediately")

@@ -894,7 +894,9 @@ Service-path variant of `set_ct_model_ch()` that bypasses the
 read-before-write guard: it writes even when the module is factory-paired
 or already holds the code. Intended for technicians re-sensoring a unit.
 The module still validates the (class, code) pair and the call raises
-`RbAmpParamError` for a bad pair.
+`RbAmpParamError` for a bad pair. On a factory-paired module with a bound
+channel the firmware locks the configuration and refuses the write; the call
+then raises `RbAmpModeError` ("factory-paired module: configuration locked").
 
 ### Read-before-write guard
 
@@ -967,20 +969,20 @@ to Python.
 
 ### `dev.save_gains() -> None`
 
-A "bare" `CMD_SAVE_GAINS (0x26)` write — **factory-only**.
+A "bare" `CMD_SAVE_GAINS (0x26)` write — **factory tooling only**.
 
 > ⛔ **BLOCKED in production firmware** (v1.3 returns
 > `DEV_ERR_PARAM`; the device rejects the write and a subsequent
 > reboot reverts any RAM-side change). `CMD_SAVE_GAINS` is reserved
-> for the factory-provisioning mode and persists gains / NF / phase
+> for factory tooling and persists gains / NF / phase
 > coefficients only. For user-facing persistence of
 > `sensor_class` / `ct_model` per channel / address / label, use
 > `dev.save_user_config()` (or the per-channel
 > `set_ct_model_ch()` / `set_sensor_class()` calls, which already
 > issue `CMD_SAVE_USER_CONFIG (0x32)` internally).
 
-**Raises**: `RbAmpModeError` if the module is not in
-factory-provisioning mode, `RbAmpIOError` on a communication failure.
+**Raises**: `RbAmpIOError` on a communication failure. A production
+module ignores the command; the call does not raise for that.
 
 ### `dev.prepare_address_change(new_addr) -> None`
 

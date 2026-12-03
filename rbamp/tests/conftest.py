@@ -70,6 +70,8 @@ class MockBackend:
         self.channels = channels
         self.has_voltage = has_voltage
         self.period_valid = True
+        self.lose_latch = False   # latch ACKed but not executed (window repeats)
+        self._latch_seq = 0
         self.mode_factory = mode_factory
         self.fail_addresses = set()
         self._now = 0
@@ -178,6 +180,13 @@ class MockBackend:
         CMD_RESET (models the flash state recovered on restart)."""
         self._reset_gain[ch] = float(g)
 
+    def _new_window(self):
+        """A executed latch closes a window: commit_cnt differs per window."""
+        if self.lose_latch:
+            return
+        self._latch_seq += 1
+        self._set_u32_le(R.REG_V03_PERIOD_COMMIT_CNT, 600 + self._latch_seq)
+
     def advance_ms(self, ms):
         self._now += ms
 
@@ -244,6 +253,7 @@ class MockBackend:
         # Side-effect: a fresh latch resets stale flag back to valid.
         if reg == R.REG_COMMAND and val == R.CMD_LATCH_PERIOD:
             self.period_valid = True
+            self._new_window()
         # v1.4 channel-access-window selector write — snapshot the value.
         if reg == R.REG_CHANNEL_SELECT:
             field = (val >> 4) & 0x0F
@@ -325,6 +335,7 @@ class MockBackend:
             if (self._regs[R.REG_FLEET_CONFIG] & 0x01) and \
                     (group == 0 or group == self._regs[R.REG_GROUP_ID]):
                 self.period_valid = True
+                self._new_window()
                 self._regs[R.REG_GC_TICK] = tick & 0xFF
                 self._regs[R.REG_GC_TICK + 1] = (tick >> 8) & 0xFF
         return True

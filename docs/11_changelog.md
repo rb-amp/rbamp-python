@@ -2,6 +2,14 @@
 
 This page mirrors `CHANGELOG.md` from the repository.
 
+## 1.6.2 — 2026-12-03
+
+Two corrections: a repeated period window is no longer booked twice, and the wording around user configuration no longer suggests a factory mode.
+
+### Fixed
+- BASIC `read_period_snapshot()` no longer books the same window twice when a latch is acknowledged but not executed. In that case the module keeps the previous window with the valid flag set, so the read looked fresh. A read whose (`latch_ms`, commit count) pair is bitwise equal to the last consumed snapshot, with no module restart in between (uptime not lower; an unknown uptime counts as no restart), now raises `RbAmpStaleError`: nothing is integrated, the energy anchor is not advanced and the remembered pair is not updated. A restarted module is never flagged, and `begin()` clears the memory. After this error retry WITH a latch; skipping the latch is valid only right after a not-valid result of your own latch. The STD path is unchanged.
+- User configuration is not mode-gated. The library never consults the module's mode byte, and every user write (sensor class, CT model single and per channel, label, group, fleet configuration, saving the user configuration, the two-phase address change) works on a shipped module. Only a factory-paired module refuses a class or model change, and the library reports that from the module's read-back. The `rbamp address` command no longer says the module must be in a provisioning mode, the `RbAmpModeError` description names what it covers (sensor class not set yet, or a factory-paired module whose configuration is locked), and the forced-write lock message no longer says the force path "works in factory mode only".
+
 ## 1.6.1 — 2026-11-01
 
 Period metering now works on STD modules with the same calls as on BASIC, the latch-bank calls are added, and BASIC-only calls are refused cleanly on STD modules.

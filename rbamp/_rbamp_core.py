@@ -195,6 +195,10 @@ class RbAmp:
         # Period-metering wall-clock state
         self._last_latch_ms = 0
         self._have_last_latch = False
+        # BASIC stale re-read guard: (latch_ms 0xEC, commit_cnt 0xBE) of the
+        # last CONSUMED snapshot, and the module uptime seen with it.
+        self._basic_prev = None
+        self._basic_last_uptime = 0
 
         # Two-step address-change state
         self._pending_addr = 0
@@ -274,6 +278,8 @@ class RbAmp:
             )
 
         self._detect_variant()
+        self._basic_prev = None
+        self._basic_last_uptime = 0
 
         # SCT-013 rating-switch correction (BASIC fw <= 1.4.19) — read the
         # applied gain per channel and compute the per-channel scale.
@@ -798,7 +804,11 @@ class RbAmp:
             RbAmpPeriodSnapshot: Populated snapshot with ``valid == True``.
 
         Raises:
-            RbAmpStaleError: period-valid status bit == 0.
+            RbAmpStaleError: period-valid status bit == 0, or the read
+                repeats the previous consumed window (the latch was lost).
+                Nothing is integrated and the anchor is not advanced. After
+                this, retry WITH a latch; skipping the latch is valid only
+                right after a not-valid result of your own latch.
             RbAmpIOError: any underlying transport failure.
         """
         if self._std is not None:
@@ -841,6 +851,26 @@ class RbAmp:
             out.avg_p[ch] = self.read_period_avg_power(ch)
         out.max_p = self.read_period_max_power()
         out.latch_ms = self.read_period_latch_ms()
+        commit_cnt = self._read_u32_le(R.REG_V03_PERIOD_COMMIT_CNT)
+        try:
+            uptime = self._read_u32_le(R.REG_UPTIME_S)
+        except RbAmpIOError:
+            uptime = 0                      # unknown: counts as no restart
+        # The module keeps the valid bit set until the next latch, and a latch
+        # can be lost after its ACK, so a lost latch returns the PREVIOUS window
+        # with valid=1. Bitwise-equal (latch_ms, commit_cnt) to the last consumed
+        # snapshot with no restart is exactly that: treat it as stale.
+        restarted = (uptime != 0 and self._basic_last_uptime != 0
+                     and uptime < self._basic_last_uptime)
+        if (self._basic_prev is not None and not restarted
+                and self._basic_prev == (out.latch_ms, commit_cnt)):
+            self._log_info("period REPEATED (latch_ms={} commit_cnt={} same as the "
+                           "last consumed snapshot) — latch lost, skipping integration; "
+                           "retry with a latch", out.latch_ms, commit_cnt)
+            raise RbAmpStaleError("period snapshot repeats the previous window (latch lost)")
+        if uptime != 0:
+            self._basic_last_uptime = uptime
+        self._basic_prev = (out.latch_ms, commit_cnt)
         out.valid = True
 
         # Advance the anchor only on a CONSUMED read. Stale-hold keeps the
@@ -1258,8 +1288,8 @@ class RbAmp:
         On a factory-paired module (class 2/3) firmware 1.4.22+ refuses the
         write with ERR_PARAM once any channel is bound; that is reported as
         :class:`RbAmpModeError` ("factory-paired module: configuration
-        locked"), not a parameter error. The force path works in factory mode
-        only.
+        locked"), not a parameter error. The configuration of a factory-paired
+        module is fixed at the factory.
         """
         self._set_ct_model_ch_impl(channel, code, force=True)
 
@@ -1326,8 +1356,8 @@ class RbAmp:
             raise RbAmpModeError(
                 "factory-paired module: configuration locked (channel {}, "
                 "sensor class {}). Firmware refuses class/model writes once a "
-                "channel is bound; the force path works in factory mode "
-                "only.".format(channel, cls))
+                "channel is bound; the configuration of a factory-paired "
+                "module is fixed at the factory.".format(channel, cls))
 
     def _raise_if_paired_locked(self, channel):
         """After a forced flat-path write: ERR_PARAM on a class 2/3 module

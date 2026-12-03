@@ -668,10 +668,10 @@ Since 1.6.0 these setters are guarded read-before-write:
   different class or model is **refused** with `RbAmpModeError`. In a
   service context use `dev.set_ct_model_ch_force(ch, code)`.
 
-`RbAmpModeError` also arises from `dev.factory_reset()` and
-`dev.save_gains()` (factory operations require factory mode). An
-address change on v1.3 is production-OK and does not raise
-`RbAmpModeError`.
+`RbAmpModeError` means the sensor class is not set yet, or the module
+is factory-paired and its configuration is locked. User configuration
+(sensor class, CT model, label, group, address change) is not
+mode-gated and works on every shipped module.
 
 ## `set_sensor_class()` / `set_ct_model*()` raises `RbAmpParamError` or `ValueError`
 
@@ -863,7 +863,7 @@ Python convention for hardware-I/O drivers.
 | `RbAmpNotReadyError` | (reserved; not raised by the library, exported for forward-compat) | if you catch this type — repro it in an issue |
 | `RbAmpStaleError` | period snapshot stale | the "Period snapshots are always `RbAmpStaleError`" section |
 | `RbAmpParamError` (on CPython also `ValueError`) | bad argument: `dev=None`, `ch` out of range, `code` not in the per-class accept-set (for `SCT_013` — `{1, 2, 3, 4, 5, 6, 7}`), a reserved `cls`. Also a precondition violation: `set_ct_model*()` without a preceding `set_sensor_class()` | check the call arguments + that `set_sensor_class()` was called |
-| `RbAmpModeError` | factory-only operation (factory mode not set;  an address change on v1.3 is production-OK); sensor class unset; factory-paired module refuses a class/model change | check the mode flag; `set_sensor_class()` first; `set_ct_model_ch_force()` for service use |
+| `RbAmpModeError` | sensor class not set yet; factory-paired module refuses a class/model change (configuration locked) | `set_sensor_class()` first; a factory-paired module's configuration is fixed at the factory |
 | `RbAmpNotSupportedError` | STD-only call on a BASIC module, or an STD feature the module image does not provide | the "`RbAmpNotSupportedError`" section below |
 | `RbAmpVersionError` | `REG_VERSION` = 0/0xFF on `begin()` (the module does not respond or the firmware is corrupted). **Per-channel `set_ct_model_ch` on v1.0/v1.1 may NACK** (the opcode does not exist) and raise `RbAmpIOError`, not `RbAmpVersionError` — the version guard is NOT implemented client-side; check `dev.firmware_version` ≥ 0x03 before the call | check `dev.firmware_version` |
 

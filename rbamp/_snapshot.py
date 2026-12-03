@@ -279,8 +279,14 @@ except TypeError:
 
 
 class RbAmpModeError(RbAmpError):
-    """Operation requires the module's factory-provisioning mode (REG_MODE),
-    but the device is in normal production mode."""
+    """The module refuses the configuration change in its current state.
+
+    Raised when the sensor class is still unset (a CT model needs the class
+    first), when a factory-paired module (clamp or built-in class) would have
+    its calibrated configuration changed, and when the firmware reports that
+    configuration as locked. It is not a device-mode error: user
+    configuration (sensor class, CT model, label, group, address) works on
+    every shipped module."""
 
 
 class RbAmpVersionError(RbAmpError):
